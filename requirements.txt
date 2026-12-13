@@ -1,0 +1,10 @@
+# Direct dependencies for all four tools, pinned to the inspected environment.
+# Python >=3.12; launch checks performed on Python 3.14.3 (Windows).
+streamlit==1.67.0
+plotly==7.1.0
+h5py==3.16.0
+numpy==2.5.4
+pandas==2.3.3
+matplotlib==3.11.2
+# Required only for static Plotly exports; also needs Chrome or Chromium.
+kaleido==1.5.2
