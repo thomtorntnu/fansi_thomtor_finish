@@ -280,10 +280,15 @@ def format_report_figure(figure, settings):
     target = max(1., span / max(2, settings.width // 100))
     magnitude = 10 ** np.floor(np.log10(target))
     step = next(value*magnitude for value in (1, 2, 5, 10) if value*magnitude >= target)
-    result.update_xaxes(title_text="Iteration", dtick=max(1, int(step)), tick0=0,
-                        tickformat="d", autorange=True, fixedrange=True)
+    last = int(max(xs, default=1))
+    s = max(1, int(step))
+    ticks = sorted({1, *range(s, last + 1, s)})
+    result.update_xaxes(title_text="Iteration", tickmode="array",
+                        tickvals=ticks, tickformat="d",
+                        range=[0.5, last + 0.5],
+                        autorange=False, fixedrange=True)
     normalized = "Normalized" in (figure.layout.yaxis.title.text or "")
-    result.update_yaxes(title_text="Normalized cut coefficient" if normalized else "Cut coefficient", fixedrange=True)
+    result.update_yaxes(title_text="Normalized cut coefficient" if normalized else "Cut coefficient (kEUR/Mm³)", fixedrange=True)
     if settings.show_analysis and result.layout.shapes:
         # Plotly can place a tolerance line exactly on the plot boundary. Include
         # reference lines in the visible range with padding, without changing data.
