@@ -55,6 +55,10 @@ def load(path, tolerance):
 def main(folder_5, folder_01):
     a = load(folder_5, 0.05)
     b = load(folder_01, 0.001)
+    # The CSV from benders_cut_explorer.py has no capacity column; take it
+    # from the stabilization results, which have it for every module.
+    if "capacity" not in a:
+        a["capacity"] = a.module_id.map(b.groupby("module_id").capacity.first())
     sfps = a[["scenario", "week"]].drop_duplicates()
     print("== Sample")
     print(f"SFPs: {len(sfps)}, cases: {len(a)}")
