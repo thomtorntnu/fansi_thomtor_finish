@@ -424,16 +424,18 @@ selected scenario/week only affect the display. Previous results are not overwri
 
 
 @st.cache_data(show_spinner=False, max_entries=2)
-def generate_analysis(cut_path, stamp, tolerance, module_path, module_hash, output_root, revision=0):
-    raw, meta = analyze_hdf5(cut_path, stamp, tolerance, revision)
+def generate_analysis(cut_path, stamp, tolerance, module_path, module_hash, output_root, revision=0, minimum=0):
+    table, meta = analyze_hdf5(cut_path, stamp, tolerance, revision)
+    if not table.empty:
+        # Validate the full population before intentionally excluding SFPs.
+        validate_complete_analysis(table, meta["shape"][2], meta["shape"][3])
+        table = table.loc[table.valid_cuts.ge(minimum)]
     info, _, _ = read_info(cut_path, stamp)
     attributes = read_module_attributes(module_path, info)
     if module_path and file_sha256(module_path) != module_hash:
         raise ValueError("The module file changed while being read. Please try again.")
-    table = raw.merge(attributes, on="module_id", how="left", validate="many_to_one")
+    table = table.merge(attributes, on="module_id", how="left", validate="many_to_one")
     table["capacity"] = table.module_id.map(info.set_index("module_id").capacity)
-    if not table.empty:
-        validate_complete_analysis(table, meta["shape"][2], meta["shape"][3])
     summary = combination_summary(table)
     scores = relative_module_scores(table)
     folder = Path(output_root) / (Path(cut_path).stem + "_" + datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ"))
@@ -447,14 +449,23 @@ def generate_analysis(cut_path, stamp, tolerance, module_path, module_hash, outp
         "category_relative_scores.csv": category_relative_scores(table, scores),
     }
     meta = {**meta, "module_file": module_path or None, "module_file_sha256": module_hash,
+            "minimum_valid_cuts": minimum, "rows": len(table),
             "program_sha256": file_sha256(__file__), "exports": list(exports),
             "score": "Mean of 100*k/K for stable and 100 for still_varying; insufficient excluded",
             "index_convention": "scenario/week/cut slots and valid-cut positions 1-based; module_index 0-based"}
     for filename, frame in exports.items():
         frame.to_csv(folder / filename, index=False, encoding="utf-8-sig")
-    (folder / "METHODS.md").write_text(METHODS, encoding="utf-8")
+    (folder / "METHODS.md").write_text(analysis_methods(minimum), encoding="utf-8")
     (folder / "run_metadata.json").write_text(json.dumps(meta, ensure_ascii=False, indent=2), encoding="utf-8")
     return table, summary, scores, meta, str(folder)
+
+
+def analysis_methods(minimum):
+    if not minimum:
+        return METHODS
+    return METHODS.replace("Exports cover the full dataset at the selected tolerance",
+        f"Exports include SFPs with at least {minimum} valid cuts (including cut 1 if valid). "
+        "Normalization uses all SFPs")
 
 
 def select_scope(table, scenario, week):
@@ -568,7 +579,7 @@ def filter_capacity(scores, limits):
 def capacity_range_picker(scores, context):
     upper = max(1., float(np.ceil(scores.capacity.max())))
     key = "relative_capacity_range"
-    if st.session_state.get("relative_capacity_context") != context:
+    if key not in st.session_state or st.session_state.get("relative_capacity_context") != context:
         st.session_state["relative_capacity_context"] = context
         st.session_state[key] = (0., upper)
 
@@ -753,7 +764,7 @@ def show_relative_overview(scores, context, tolerance):
              "A low score generally indicates early stabilization; a high score indicates late or no observed stabilization.")
     st.caption("Stable cases: 100 × stabilization position among valid cuts / number of valid cuts. "
                "Still-varying cases receive a score of 100%. Cases with insufficient data are excluded from "
-               "the mean. All scenarios and weeks are included, regardless of the selection in the other tab.")
+               "the mean. All included scenario/week combinations contribute, regardless of the selection in the other tab.")
     limits = capacity_range_picker(scores, context)
     total = len(scores)
     capacity_max = scores.capacity.max()
@@ -914,6 +925,7 @@ def main():
         output_root = st.text_input("Output folder", str(BASE / "outputs/cut_stabilization_explorer"))
         if st.button("Regenerate analysis", key="regenerate_stabilization"):
             st.session_state["stabilization_revision"] = st.session_state.get("stabilization_revision", 0) + 1
+    minimum = st.sidebar.number_input("Minimum valid cut count", min_value=0, value=0, step=1)
     tolerance_pct = st.number_input("Tolerance (%)", min_value=.01, max_value=100.,
         value=.1, step=.01, format="%.2f", key="stability_tolerance_pct",
         help="0.10 means 0.1% of the normalization scale S. Lower values require a flatter ending.")
@@ -926,7 +938,7 @@ def main():
         revision = (st.session_state.get("stabilization_revision", 0), file_sha256(__file__))
         with st.spinner("Calculating stability and scores from HDF5. The first calculation may take a while …"):
             table, summary, scores, meta, output = generate_analysis(source, stamp, tolerance,
-                module_path, module_hash, str((BASE / Path(output_root).expanduser()).resolve()), revision)
+                module_path, module_hash, str((BASE / Path(output_root).expanduser()).resolve()), revision, minimum=minimum)
     except (OSError, ValueError, KeyError, TypeError) as error:
         st.error(f"Unable to calculate the analysis: {error}")
         return
@@ -938,11 +950,15 @@ def main():
         st.write("The FanSi format must provide CutValues with axes [cut slot, constant/module, scenario, week] and "
                  "Info/Module with ModuleNumber, ModuleName and MaxReservoir. Coefficient entry i+1 belongs to Info row i. "
                  "Dimensions are read from the file; other export schemas are not inferred.")
-        st.markdown(METHODS)
+        st.markdown(analysis_methods(minimum))
     if meta["cutdim_mismatch_scenario_weeks"]:
         st.warning(f"CutDim differs from valid cut rows in {meta['cutdim_mismatch_scenario_weeks']} "
                    "scenario/week combinations. The all-zero-row filter is used.")
+    st.caption(f"{len(summary):,} SFPs (unique scenario/week pairs) · {len(table):,} cases included.")
     if table.empty:
+        if minimum and meta["analyzed_modules"]:
+            st.info("No SFPs meet the minimum valid cut count. Empty result files have been saved.")
+            return
         st.info("No modules have non-zero coefficients in valid cuts. Empty result files have been saved.")
         return
     _, entries, scenarios, weeks = meta["shape"]
@@ -968,13 +984,16 @@ def main():
 
 def show_case_analysis(table, summary, context, meta, scenarios, weeks, tolerance_pct):
     tolerance = tolerance_pct / 100
-    combination_picker(summary, str((context, tolerance)))
+    combination_picker(summary, str((context, tolerance, meta["minimum_valid_cuts"])))
     left, middle = st.columns(2)
     with left:
         scenario = dimension_slider("Scenario", scenarios, "stability_scenario")
     with middle:
         week = dimension_slider("Week", weeks, "stability_week")
     scope = f"Scenario {scenario} · week {week}"
+    if not ((summary.scenario == scenario) & (summary.week == week)).any():
+        st.info(f"{scope} is below the minimum valid cut count. Select another scenario or week.")
+        return
     points = case_points(table, tolerance, scenario, week)
     st.caption(f"Re-evaluated from raw coefficients at {tolerance_pct:g}%. "
                "Previous CSV results are unchanged. The threshold is max(tolerance × S, numerical tolerance).")
@@ -1017,7 +1036,7 @@ def show_case_analysis(table, summary, context, meta, scenarios, weeks, toleranc
                  "Stable coefficients also do not establish optimization convergence.")
         st.caption("The method below uses the tolerance selected above. "
                    "Results are calculated from the selected HDF5 file.")
-        st.markdown(METHODS)
+        st.markdown(analysis_methods(meta["minimum_valid_cuts"]))
 
 
 if __name__ == "__main__":
