@@ -1,12 +1,21 @@
 """Print the derived numbers used in the report.
 
-Takes the export folders from the two analyses (same SFPs, at least 20
-calculated cuts) and prints every number in the report that is not shown
-directly in the tools: totals, shares, medians and the combined split of
-the two tolerances.
+Takes the exported results of the two analyses and prints every number in
+the report that is not shown directly in the tools: totals, shares, medians
+and the combined split of the two tolerances. Only SFPs with at least
+20 calculated cuts are used, as in the report.
+
+Inputs (a CSV file, or a folder that contains coefficient_stability_all.csv):
+  5 % analysis:   the CSV from "Download all filtered matches as CSV" in
+                  benders_cut_explorer.py (tolerance 0.05, status All,
+                  category All, minimum valid cut count 20).
+  0.1 % analysis: the output folder of cut_stabilization_explorer.py
+                  (tolerance 0.10 %, minimum valid cut count 20).
+Both must have been made with the module-properties CSV loaded, so that
+the degree of regulation (reg_level) is included.
 
 Usage:
-    python report_numbers.py <export_folder_5percent> <export_folder_0_1percent>
+    python report_numbers.py <results_5percent> <results_0_1percent>
 """
 import sys
 from pathlib import Path
@@ -21,8 +30,22 @@ def category(reg_level):
     return np.where(reg_level <= 0.2, 1, np.where(reg_level <= 1, 2, 3))
 
 
-def load(folder):
-    cases = pd.read_csv(Path(folder) / "coefficient_stability_all.csv")
+MIN_CUTS = 20  # minimum number of calculated cuts in an SFP, as in the report
+
+
+def load(path, tolerance):
+    path = Path(path)
+    if path.is_dir():
+        path = path / "coefficient_stability_all.csv"
+    cases = pd.read_csv(path)
+    if "reg_level" not in cases or cases.reg_level.isna().all():
+        sys.exit(f"{path}: no reg_level column. Load the module-properties CSV "
+                 "in the tool before exporting.")
+    if "relative_tolerance" in cases:
+        cases = cases[np.isclose(cases.relative_tolerance, tolerance)]
+        if cases.empty:
+            sys.exit(f"{path}: no rows with relative tolerance {tolerance}.")
+    cases = cases[cases.valid_cuts.ge(MIN_CUTS)]
     cases = cases[cases.status.isin(["stable", "still_varying"])].copy()
     cases["category"] = category(cases.reg_level)
     cases["varying"] = cases.status.eq("still_varying")
@@ -30,8 +53,8 @@ def load(folder):
 
 
 def main(folder_5, folder_01):
-    a = load(folder_5)
-    b = load(folder_01)
+    a = load(folder_5, 0.05)
+    b = load(folder_01, 0.001)
     sfps = a[["scenario", "week"]].drop_duplicates()
     print("== Sample")
     print(f"SFPs: {len(sfps)}, cases: {len(a)}")
