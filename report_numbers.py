@@ -66,7 +66,7 @@ def main(folder_5, folder_01):
     print(f"SFPs in weeks 14-39: {weeks.between(14, 39).sum()} of {len(sfps)}")
     print(f"Max calculated cuts in any SFP: {a.valid_cuts.max()}")
 
-    print("\n== 5 % tolerance (Section 4.2)")
+    print("\n== 5 % tolerance (Section 4.3)")
     print(f"Still varying: {a.varying.sum()} ({100 * a.varying.mean():.2f} %)")
     print(a.groupby("category").agg(modules=("module_name", "nunique"),
                                     cases=("varying", "size"),
@@ -97,7 +97,7 @@ def main(folder_5, folder_01):
     print(f"Category 1 without top {TOP_N}: "
           f"{c1_sv[~c1_sv.module_name.isin(top)].end_residual_score.median():.3f}")
 
-    print("\n== 0.1 % tolerance (Section 4.3)")
+    print("\n== 0.1 % tolerance (Section 4.4)")
     print(f"Still varying: {b.varying.sum()} ({100 * b.varying.mean():.1f} %)")
     b["score"] = np.where(b.varying, 100.0, 100 * b.fraction_cuts_used)
     mod_b = b.groupby("module_name").agg(
@@ -112,7 +112,7 @@ def main(folder_5, folder_01):
         print(f"{name}: {mod_b.loc[name, 'share']:.1f} % still varying at 0.1 %, "
               f"{mod.loc[name, 'share']:.1f} % at 5 %")
 
-    print("\n== Combined split (Section 5.1)")
+    print("\n== Combined split (not used in the report)"")
     key = ["module_id", "scenario", "week"]
     m = a[key + ["varying"]].merge(b[key + ["varying"]], on=key, suffixes=("_5", "_01"))
     n = len(m)
