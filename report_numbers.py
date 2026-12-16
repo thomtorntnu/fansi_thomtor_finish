@@ -112,7 +112,7 @@ def main(folder_5, folder_01):
         print(f"{name}: {mod_b.loc[name, 'share']:.1f} % still varying at 0.1 %, "
               f"{mod.loc[name, 'share']:.1f} % at 5 %")
 
-    print("\n== Combined split (not used in the report)"")
+    print("\n== Combined split (not used in the report)")
     key = ["module_id", "scenario", "week"]
     m = a[key + ["varying"]].merge(b[key + ["varying"]], on=key, suffixes=("_5", "_01"))
     n = len(m)
